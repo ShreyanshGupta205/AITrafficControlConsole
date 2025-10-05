@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emergency Ambulance Coordination System</title>
+    <link rel="stylesheet" href="css/styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Leaflet CSS for interactive maps -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-sA+e2Y5l0s2gL1Qzv4fU0n7rJYhIY1m9g+7k3A6p6uM=" crossorigin="" />
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" integrity="sha512-..." crossorigin="anonymous" referrerpolicy="no-referrer" />
+</head>
+<body class="dark">
+    <div id="topbar" class="topbar" role="banner" aria-label="Topbar">
+        <div class="container">
+            <div class="left"><strong>AI Traffic Control Console</strong></div>
+            <div class="center" id="topbar-time" aria-live="polite">--:--:--</div>
+            <div class="right">AI Mode: <span id="ai-indicator" aria-pressed="false">🔴 Manual</span></div>
+        </div>
+    </div>
+
+    <header id="header" class="header hidden">
+        <div class="container">
+            <h1 id="header-title" class="header-title"></h1>
+            <div>
+                <button id="logout-btn" class="btn btn-secondary"><i class="fa fa-sign-out-alt"></i> Logout</button>
+            </div>
+        </div>
+    </header>
+    <!-- Login Screen -->
+    <div id="login-screen" class="screen active">
+        <div class="container">
+            <div class="login-card">
+                <h1 class="login-title">Emergency Coordinator Login</h1>
+                <p class="login-desc">Enter your credentials to access the system</p>
+                <form id="login-form" class="login-form">
+                    <div class="form-group">
+                        <label for="username">Username</label>
+                        <input type="text" id="username" placeholder="Enter username" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="password">Password</label>
+                        <input type="password" id="password" placeholder="Enter password" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Login</button>
+                    <div class="credentials-hint" aria-hidden="false">
+                        <p><strong>Ambulance:</strong> <code>ambulance</code> / <code>ambulance</code></p>
+                        <p><strong>Traffic Controller:</strong> <code>traffic</code> / <code>traffic</code></p>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header (Hidden until logged in) -->
+
+    <!-- Ambulance Interface -->
+    <main id="ambulance-screen" class="screen hidden">
+        <div class="container">
+            <div class="grid">
+                <!-- Map Section -->
+                <div class="card map-card">
+                    <div class="card-header">
+                        <h2>Select Emergency Route</h2>
+                        <p>Click on a route to select it for emergency response</p>
+                    </div>
+                    <div class="card-content">
+                        <div class="map-container">
+                            <div id="ambulance-map" class="map-image"></div>
+                                <iframe id="ambulance-google-iframe" class="google-map-iframe hidden" src="https://maps.google.com/maps?q=37.7749,-122.4194&z=14&output=embed" title="Google Map - Hospital"></iframe>
+                                <div class="map-overlay">
+                                    <div>Hospital Location</div>
+                                    <div style="margin-top:8px">
+                                        <button id="ambulance-google-btn" class="btn btn-outline">View in Google Maps</button>
+                                    </div>
+                                </div>
+                            </div>
+                        <div class="routes-list">
+                            <div class="route-item" data-route-id="1">
+                                <div class="route-name">Route A: Main Street to Hospital</div>
+                                <div class="route-details">Estimated: 15 min • Traffic: Heavy</div>
+                            </div>
+                            <div class="route-item" data-route-id="2">
+                                <div class="route-name">Route B: Highway Express</div>
+                                <div class="route-details">Estimated: 12 min • Traffic: Medium</div>
+                            </div>
+                            <div class="route-item" data-route-id="3">
+                                <div class="route-name">Route C: Shortcut Through Downtown</div>
+                                <div class="route-details">Estimated: 10 min • Traffic: Light</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Controls Section -->
+                <div class="controls-section">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Emergency Details</h2>
+                            <p>Set the emergency level and submit request to traffic control</p>
+                        </div>
+                        <div class="card-content">
+                            <div class="form-group">
+                                <label>Emergency Level</label>
+                                <div class="radio-group">
+                                    <label class="radio-option">
+                                        <input type="radio" name="emergency-level" value="low" checked>
+                                        <span class="radio-custom"></span>
+                                        <span class="radio-label low">Low</span>
+                                    </label>
+                                    <label class="radio-option">
+                                        <input type="radio" name="emergency-level" value="medium">
+                                        <span class="radio-custom"></span>
+                                        <span class="radio-label medium">Medium</span>
+                                    </label>
+                                    <label class="radio-option">
+                                        <input type="radio" name="emergency-level" value="high">
+                                        <span class="radio-custom"></span>
+                                        <span class="radio-label high">High</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Selected Route</label>
+                                <div id="selected-route-display" class="selected-route">No route selected</div>
+                            </div>
+                            <button id="submit-request-btn" class="btn btn-primary full-width" disabled>Submit Emergency Request</button>
+                            <div id="status-display" class="status-display hidden"></div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Emergency Protocols</h2>
+                        </div>
+                        <div class="card-content protocols">
+                            <div class="protocol-item">
+                                <div class="protocol-dot high"></div>
+                                <div><strong>High Emergency:</strong> All traffic cleared, police escort available</div>
+                            </div>
+                            <div class="protocol-item">
+                                <div class="protocol-dot medium"></div>
+                                <div><strong>Medium Emergency:</strong> Priority lane access, traffic signals overridden</div>
+                            </div>
+                            <div class="protocol-item">
+                                <div class="protocol-dot low"></div>
+                                <div><strong>Low Emergency:</strong> Normal priority with route guidance</div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h2>Live Dashboard</h2>
+                                <p>Real-time tracking & AI insights</p>
+                            </div>
+                            <div class="card-content">
+                                <div id="ai-panel" class="ai-panel">
+                                    <h3><i class="fa fa-robot"></i> AI Detection</h3>
+                                    <p id="ai-status">Status: Idle (simulated)</p>
+                                </div>
+
+                                <button id="activate-green-corridor" class="btn btn-primary full-width" style="margin:0.5rem 0">Activate Green Corridor</button>
+
+                                <!-- Notifications & analytics moved to bottom panel for full-width view -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Traffic Controller Interface -->
+    <main id="traffic-screen" class="screen hidden">
+        <div class="container">
+            <div class="grid">
+                <!-- Map Section -->
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Traffic Control Map</h2>
+                        <p>Monitor and manage emergency routes in the city</p>
+                    </div>
+                    <div class="card-content">
+                        <div class="map-container large">
+                            <div id="traffic-map" class="map-image"></div>
+                            <iframe id="traffic-google-iframe" class="google-map-iframe hidden" src="https://maps.google.com/maps?q=37.7749,-122.4194&z=14&output=embed" title="Google Map - Traffic"></iframe>
+                            <div id="map-overlay" class="map-overlay hidden">Emergency Route Active</div>
+                            <div id="level-overlay" class="level-overlay hidden"></div>
+                            <div style="position:absolute;bottom:1rem;left:1rem;z-index:550">
+                                <button id="traffic-google-btn" class="btn btn-outline">View in Google Maps</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Controls Section -->
+                <div class="controls-section">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Emergency Request</h2>
+                            <p id="request-desc">No active emergency requests</p>
+                        </div>
+                        <div class="card-content">
+                            <div id="request-details" class="hidden">
+                                <div class="form-group">
+                                    <label>Requested Route</label>
+                                    <div id="traffic-selected-route" class="selected-route"></div>
+                                </div>
+                                <div class="form-group">
+                                    <label>Emergency Level</label>
+                                    <div id="traffic-level-display" class="level-display"></div>
+                                </div>
+                                <div class="button-group">
+                                    <button id="clear-route-btn" class="btn btn-primary">Clear Route</button>
+                                    <button id="suggest-route-btn" class="btn btn-outline">Suggest Optimized Route</button>
+                                </div>
+                                <div id="optimized-display" class="optimized-display hidden"></div>
+                            </div>
+                            <!-- Traffic Light Control Card -->
+                            <div id="traffic-lights-card" class="card" style="margin-top:1rem;padding:0.75rem;">
+                                <div class="card-header">
+                                    <h3>Traffic Light Control</h3>
+                                    <p>Override signals at key intersections</p>
+                                </div>
+                                <div class="card-content">
+                                    <!-- Signal Control (stacked) -->
+                                    <div id="signal-control-card" class="card" style="margin-bottom:0.75rem;padding:0.75rem;background:transparent;box-shadow:none;">
+                                        <label for="intersection-select"><strong>Select Intersection</strong></label>
+                                        <select id="intersection-select" class="full-width" style="margin:0.5rem 0;padding:0.5rem;border-radius:6px">
+                                            <!-- options populated by JS -->
+                                        </select>
+                                        <div style="display:flex;gap:8px;align-items:center;margin:0.5rem 0;flex-wrap:wrap;">
+                                            <button id="btn-red" class="btn glow-btn" title="Set Red">🔴 Red</button>
+                                            <button id="btn-yellow" class="btn glow-btn" title="Set Yellow">🟡 Yellow</button>
+                                            <button id="btn-green" class="btn glow-btn" title="Set Green">🟢 Green</button>
+                                            <div id="selected-timer" style="margin-left:auto;color:var(--neon-yellow);font-weight:600">--s</div>
+                                        </div>
+                                        <div id="ai-suggestion" style="margin-top:0.5rem;padding:0.5rem;border-radius:6px;background:rgba(255,255,255,0.02)">AI: No suggestions</div>
+                                    </div>
+
+                                    <!-- Emergency Actions -->
+                                    <div id="emergency-actions-card" class="card" style="padding:0.75rem;margin-bottom:0.5rem;background:transparent;box-shadow:none;">
+                                        <div style="display:flex;flex-direction:column;gap:0.5rem">
+                                            <button id="activate-green-corridor-traffic" class="btn btn-primary full-width">🚑 Activate Green Corridor</button>
+                                            <div style="display:flex;gap:0.5rem;">
+                                                <button id="mode-toggle" class="btn btn-outline">Mode: Auto</button>
+                                                <button id="btn-pause-signals" class="btn btn-outline">⚠️ Pause All Signals</button>
+                                                <button id="btn-reset-signals" class="btn btn-secondary">🔄 Reset to Normal</button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="traffic-lights">
+                                        <div class="traffic-light-row">
+                                            <div class="light-label">Intersection 1</div>
+                                            <div id="tl-indicator-1" class="light-indicator red"></div>
+                                            <button id="tl-toggle-1" class="btn btn-outline">Toggle</button>
+                                        </div>
+                                        <div class="traffic-light-row">
+                                            <div class="light-label">Intersection 2</div>
+                                            <div id="tl-indicator-2" class="light-indicator red"></div>
+                                            <button id="tl-toggle-2" class="btn btn-outline">Toggle</button>
+                                        </div>
+                                        <div class="traffic-light-row">
+                                            <div class="light-label">Intersection 3</div>
+                                            <div id="tl-indicator-3" class="light-indicator red"></div>
+                                            <button id="tl-toggle-3" class="btn btn-outline">Toggle</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="waiting-message" class="waiting-message">
+                                Waiting for emergency requests from ambulances...
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Traffic Management Tools</h2>
+                        </div>
+                        <div class="card-content">
+                            <button class="btn btn-outline full-width">Override Traffic Signals</button>
+                            <button class="btn btn-outline full-width">Dispatch Police Escort</button>
+                            <button class="btn btn-outline full-width">Alert Nearby Vehicles</button>
+                            <button class="btn btn-outline full-width">View Traffic Cameras</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Bottom analytics & logs panel -->
+    <section id="bottom-panel" class="bottom-panel">
+        <div class="container">
+            <div class="bottom-grid">
+                <div class="panel card">
+                    <div class="card-header"><h3>Notifications</h3></div>
+                    <div class="card-content" style="max-height:160px;overflow:auto;padding:0.75rem">
+                        <ul id="notifications-list" style="list-style:none;padding-left:0;margin:0"></ul>
+                    </div>
+                </div>
+                <div class="panel card">
+                    <div class="card-header"><h3>Analytics</h3></div>
+                    <div class="card-content" style="padding:0.75rem">
+                        <div id="analytics-summary">No data yet</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Leaflet JS for interactive maps -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-o9N1j7kT6kQ1aYkG6v8gq2s3p3qv3e1Gq7r4t7xQY3s=" crossorigin=""></script>
+    <script src="js/script.js"></script>
+    <!-- Toast container for non-blocking messages -->
+    <div id="toast-container" class="toast-container"></div>
+    <footer class="app-footer">
+        <div class="container">Emergency Coordinator — Demo UI</div>
+    </footer>
+</body>
+</html>
