@@ -543,7 +543,9 @@ body.dark .map-container { background:#071b2b; border:1px solid rgba(255,255,255
 .ambulance-marker { color: #fff; background: #e74c3c; padding:6px 8px; border-radius:6px; box-shadow:0 6px 14px rgba(0,0,0,0.15); }
 
 /* AI panel */
-.ai-panel { background:#fafafa; border-radius:8px; padding:0.75rem; border:1px solid #eee; margin-bottom:0.75rem; }
+.ai-panel { background:#0b1b2a; border-radius:8px; padding:0.75rem; border:1px solid rgba(255,255,255,0.06); margin-bottom:0.75rem; color: #e6eef8; }
+.ai-panel h3 { color: #dbeeff; margin:0 0 0.25rem 0 }
+.ai-panel p, .ai-panel #ai-status { color: #cfe6ff; margin:0 }
 .notification-panel { background:#fff; border-radius:8px; padding:0.5rem; border:1px solid #eee; }
 .analytics-panel { background:#fff; border-radius:8px; padding:0.5rem; border:1px solid #eee; }
 
@@ -654,3 +656,9 @@ body.dark .map-container { background:#071b2b; border:1px solid rgba(255,255,255
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
 }
+
+/* Live metrics cards */
+.metric-card { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+.metric-emoji { opacity:0.95 }
+.metric-label { font-size:0.85rem; color: #9fb7dd }
+.metric-value { font-size:1.1rem; color:#e6eef8 }
