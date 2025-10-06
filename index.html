@@ -149,22 +149,7 @@
                             </div>
                         </div>
 
-                        <div class="card">
-                            <div class="card-header">
-                                <h2>Live Dashboard</h2>
-                                <p>Real-time tracking & AI insights</p>
-                            </div>
-                            <div class="card-content">
-                                <div id="ai-panel" class="ai-panel">
-                                    <h3><i class="fa fa-robot"></i> AI Detection</h3>
-                                    <p id="ai-status">Status: Idle (simulated)</p>
-                                </div>
-
-                                <button id="activate-green-corridor" class="btn btn-primary full-width" style="margin:0.5rem 0">Activate Green Corridor</button>
-
-                                <!-- Notifications & analytics moved to bottom panel for full-width view -->
-                            </div>
-                        </div>
+                        <!-- Live Dashboard moved to Traffic Console (traffic-only) -->
                     </div>
                 </div>
             </div>
@@ -207,6 +192,16 @@
                                     <label>Requested Route</label>
                                     <div id="traffic-selected-route" class="selected-route"></div>
                                 </div>
+                                <div class="form-group" style="margin-top:0.5rem">
+                                    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="auto-approve-checkbox"> <span>Auto-approve & clear incoming requests</span></label>
+                                    <small style="display:block;color:#999;margin-top:6px">When enabled, the Traffic Console will automatically clear incoming emergency requests (for demo/testing).</small>
+                                </div>
+                                <!-- Auto Control: simulate traffic controller tasks -->
+                                <div class="form-group" style="margin-top:0.75rem;border-top:1px dashed rgba(255,255,255,0.03);padding-top:0.75rem">
+                                    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="auto-control-checkbox"> <span>Auto Control (simulate traffic ops)</span></label>
+                                    <small style="display:block;color:#999;margin-top:6px">When enabled, the system will cycle through tasks automatically and generate notifications & analytics.</small>
+                                    <div id="traffic-task-list" style="margin-top:0.5rem;display:flex;flex-direction:column;gap:0.4rem"></div>
+                                </div>
                                 <div class="form-group">
                                     <label>Emergency Level</label>
                                     <div id="traffic-level-display" class="level-display"></div>
@@ -243,6 +238,10 @@
                                     <div id="emergency-actions-card" class="card" style="padding:0.75rem;margin-bottom:0.5rem;background:transparent;box-shadow:none;">
                                         <div style="display:flex;flex-direction:column;gap:0.5rem">
                                             <button id="activate-green-corridor-traffic" class="btn btn-primary full-width">🚑 Activate Green Corridor</button>
+                                            <div id="ai-panel" class="ai-panel" style="margin-top:8px;padding:8px;background:linear-gradient(180deg,rgba(11,27,40,0.9),rgba(6,16,28,0.85));border-radius:8px;color:#e6eef8">
+                                                <h3 style="margin:0 0 6px 0"><i class="fa fa-robot"></i> AI Detection</h3>
+                                                <p id="ai-status">Status: Idle (simulated)</p>
+                                            </div>
                                             <div style="display:flex;gap:0.5rem;">
                                                 <button id="mode-toggle" class="btn btn-outline">Mode: Auto</button>
                                                 <button id="btn-pause-signals" class="btn btn-outline">⚠️ Pause All Signals</button>
@@ -292,8 +291,8 @@
         </div>
     </main>
 
-    <!-- Bottom analytics & logs panel -->
-    <section id="bottom-panel" class="bottom-panel">
+    <!-- Bottom analytics & logs panel (hidden until user logs in) -->
+    <section id="bottom-panel" class="bottom-panel hidden" aria-hidden="true">
         <div class="container">
             <div class="bottom-grid">
                 <div class="panel card">
@@ -305,7 +304,29 @@
                 <div class="panel card">
                     <div class="card-header"><h3>Analytics</h3></div>
                     <div class="card-content" style="padding:0.75rem">
-                        <div id="analytics-summary">No data yet</div>
+                        <div id="live-metrics" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center">
+                            <div class="metric-card" style="background:rgba(255,255,255,0.03);padding:0.75rem;border-radius:8px;min-width:140px;flex:1;">
+                                <div class="metric-emoji" style="font-size:1.25rem">🚨</div>
+                                <div class="metric-label" style="font-size:0.85rem;color:#bcd1ff">Emergencies handled</div>
+                                <div id="metric-emergencies" class="metric-value" style="font-weight:700;font-size:1.1rem">99</div>
+                            </div>
+                            <div class="metric-card" style="background:rgba(255,255,255,0.03);padding:0.75rem;border-radius:8px;min-width:140px;flex:1;">
+                                <div class="metric-emoji" style="font-size:1.25rem">🌱</div>
+                                <div class="metric-label" style="font-size:0.85rem;color:#bcd1ff">CO₂ saved</div>
+                                <div id="metric-co2" class="metric-value" style="font-weight:700;font-size:1.1rem">535 kg</div>
+                            </div>
+                            <div class="metric-card" style="background:rgba(255,255,255,0.03);padding:0.75rem;border-radius:8px;min-width:140px;flex:1;">
+                                <div class="metric-emoji" style="font-size:1.25rem">🌳</div>
+                                <div class="metric-label" style="font-size:0.85rem;color:#bcd1ff">Trees equivalent</div>
+                                <div id="metric-trees" class="metric-value" style="font-weight:700;font-size:1.1rem">27</div>
+                            </div>
+                            <div class="metric-card" style="background:rgba(255,255,255,0.03);padding:0.75rem;border-radius:8px;min-width:140px;flex:1;">
+                                <div class="metric-emoji" style="font-size:1.25rem">❤️</div>
+                                <div class="metric-label" style="font-size:0.85rem;color:#bcd1ff">Lives impacted</div>
+                                <div id="metric-lives" class="metric-value" style="font-weight:700;font-size:1.1rem">13</div>
+                            </div>
+                        </div>
+                        <div id="analytics-summary" style="margin-top:0.75rem">No data yet</div>
                     </div>
                 </div>
             </div>
