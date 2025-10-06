@@ -57,6 +57,12 @@ let selectedRoute = null;
 let emergencyLevel = 'medium';
 let routeStatus = 'pending'; // pending, cleared, optimized
 
+// In-memory rate-limiting for simulation notifications (not persisted)
+const _lastNotifAt = {};
+
+function _now() { return Date.now(); }
+function _shouldNotify(key, ms = 30000) { const last = _lastNotifAt[key] || 0; if (_now() - last > ms) { _lastNotifAt[key] = _now(); return true; } return false; }
+
 // Utility Functions
 function showScreen(screenKey) {
     // toggle active/hidden classes so screens behave consistently
@@ -163,6 +169,9 @@ function handleLogin() {
         if (headerTitle) headerTitle.textContent = 'Ambulance Console';
         const header = document.getElementById('header');
         if (header) { header.classList.remove('hidden'); header.classList.add('active'); }
+        // For ambulance user we do NOT show notifications/analytics in the bottom panel
+        // (Traffic operators will see notifications/tasks). Ensure bottom panel remains hidden for ambulance.
+        const bottom = document.getElementById('bottom-panel'); if (bottom) { bottom.classList.add('hidden'); bottom.setAttribute('aria-hidden', 'true'); }
     } else if (username === CREDENTIALS.traffic.username && password === CREDENTIALS.traffic.password) {
         currentUser  = 'traffic';
         showScreen('traffic');
@@ -171,6 +180,12 @@ function handleLogin() {
         if (headerTitle) headerTitle.textContent = 'Traffic Control Console';
         const header = document.getElementById('header');
         if (header) { header.classList.remove('hidden'); header.classList.add('active'); }
+        // show bottom analytics/notifications
+        const bottom2 = document.getElementById('bottom-panel'); if (bottom2) { bottom2.classList.remove('hidden'); bottom2.removeAttribute('aria-hidden'); }
+        // Render notifications/tasks only for traffic user
+        renderNotifications(); renderTaskList();
+        // Setup traffic live dashboard (requests, ambulances, AI insights)
+        try { setupTrafficLiveDashboard(); } catch (e) { console.warn('setupTrafficLiveDashboard failed', e); }
     } else {
         showToast('Invalid credentials. Use "ambulance/ambulance" or "traffic/traffic"', 'error');
     }
@@ -183,6 +198,8 @@ function handleLogout() {
     routeStatus = 'pending';
     localStorage.removeItem(STORAGE_KEY);
     showScreen('login');
+    // hide bottom analytics/notifications
+    const bottom = document.getElementById('bottom-panel'); if (bottom) { bottom.classList.add('hidden'); bottom.setAttribute('aria-hidden', 'true'); }
 }
 
 // Ambulance Interface Functions
@@ -281,6 +298,187 @@ function loadTrafficState() {
         trafficElements.trafficLevelOverlay.style.display = 'none';
     }
 }
+
+// Auto-approve (auto-clear) setting for Traffic Controller
+const TRAFFIC_AUTO_APPROVE_KEY = 'traffic_auto_approve';
+
+function loadTrafficAutoApprove() {
+    try { return JSON.parse(localStorage.getItem(TRAFFIC_AUTO_APPROVE_KEY)) === true; } catch (e) { return false; }
+}
+
+function saveTrafficAutoApprove(val) {
+    try { localStorage.setItem(TRAFFIC_AUTO_APPROVE_KEY, JSON.stringify(!!val)); } catch (e) { /* ignore */ }
+}
+
+// Helper to auto-clear a pending emergency request (used by auto-approve)
+function autoClearPendingRequest(reason = 'Auto-approved by Traffic Console') {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (!saved || saved.status !== 'pending') return false;
+    saved.status = 'cleared';
+    saved.clearedBy = 'auto-approve';
+    saved.clearedAt = new Date().toISOString();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+
+    // Update UI
+    loadTrafficState();
+    if (ambulanceElements.statusDisplay) updateStatus('Route Cleared by Traffic Control (auto-approved)', 'green');
+    showToast(`Emergency request auto-approved and cleared (${reason})`, 'success');
+    // Structured notification for traffic operators
+    pushNotification({ title: 'Auto-approve', text: `Emergency request auto-approved and cleared (${reason})`, type: 'success', source: 'auto-approve' });
+
+    // Update analytics quick stat if exists
+    try {
+        const s = getSimState();
+        if (s && s.analytics) { s.analytics.requestsHandled = (s.analytics.requestsHandled || 0) + 1; saveSimState(s); }
+    } catch (e) { /* ignore */ }
+
+    return true;
+}
+
+// -----------------------
+// Traffic Controller Auto Control (task queue + auto-run)
+// -----------------------
+const TASKS_KEY = 'traffic_tasks';
+const NOTIF_KEY = 'ec_notifications';
+
+function seedTasks() {
+    const list = [
+        { id: 'T1', title: 'Clear intersection J1', status: 'pending' },
+        { id: 'T2', title: 'Deploy mobile signal unit', status: 'pending' },
+        { id: 'T3', title: 'Open priority lane on Route B', status: 'pending' },
+        { id: 'T4', title: 'Broadcast alert to nearby vehicles', status: 'pending' }
+    ];
+    localStorage.setItem(TASKS_KEY, JSON.stringify(list));
+    return list;
+}
+
+function loadTasks() { try { return JSON.parse(localStorage.getItem(TASKS_KEY)) || seedTasks(); } catch (e) { return seedTasks(); } }
+function saveTasks(t) { try { localStorage.setItem(TASKS_KEY, JSON.stringify(t)); } catch (e) {} }
+
+function renderTaskList() {
+    const container = document.getElementById('traffic-task-list');
+    if (!container) return;
+    const list = loadTasks();
+    container.innerHTML = '';
+    list.forEach(task => {
+        const el = document.createElement('div'); el.className = 'task-row'; el.style.display='flex'; el.style.justifyContent='space-between'; el.style.alignItems='center'; el.style.padding='6px 8px'; el.style.borderRadius='6px'; el.style.background='rgba(255,255,255,0.02)';
+        const left = document.createElement('div'); left.innerHTML = `<strong>${task.title}</strong><div style="font-size:0.8rem;color:#9fb7dd">${task.id} • ${task.status}</div>`;
+        const right = document.createElement('div');
+        const btn = document.createElement('button'); btn.className='btn btn-outline'; btn.textContent = task.status === 'pending' ? 'Run' : (task.status === 'in-progress' ? 'Running...' : 'Done');
+        if (task.status !== 'pending') btn.disabled = true;
+        btn.addEventListener('click', ()=> { runTask(task.id); });
+        right.appendChild(btn);
+        el.appendChild(left); el.appendChild(right);
+        container.appendChild(el);
+    });
+}
+
+function loadNotifications() { try { return JSON.parse(localStorage.getItem(NOTIF_KEY)) || []; } catch (e) { return []; } }
+function saveNotifications(list) { try { localStorage.setItem(NOTIF_KEY, JSON.stringify(list)); } catch (e) {} }
+
+function pushNotification(payload) {
+    // Only traffic users should create or see notifications in this demo
+    if (currentUser !== 'traffic') return;
+
+    // Accept either string or an object
+    let obj = {};
+    if (typeof payload === 'string') {
+        obj = { title: 'Update', text: payload, type: 'info', source: 'system' };
+    } else if (typeof payload === 'object' && payload !== null) {
+        obj = Object.assign({ title: 'Update', text: '', type: 'info', source: 'system' }, payload);
+    } else {
+        return;
+    }
+
+    const list = loadNotifications();
+    const entry = {
+        id: `N${Date.now()}`,
+        title: obj.title || 'Update',
+        text: obj.text || '',
+        type: obj.type || 'info', // info | success | warn | critical
+        source: obj.source || 'system',
+        ts: new Date().toISOString()
+    };
+    list.unshift(entry);
+    saveNotifications(list.slice(0,50));
+    renderNotifications();
+}
+
+function renderNotifications() {
+    const ul = document.getElementById('notifications-list');
+    if (!ul) return;
+    const list = loadNotifications();
+    ul.innerHTML = '';
+
+    list.forEach(n => {
+        const li = document.createElement('li'); li.className = 'notification-item'; li.style.padding = '8px'; li.style.borderBottom = '1px solid rgba(255,255,255,0.03)';
+
+        // small icon by type
+        const icon = document.createElement('span'); icon.className = 'notif-icon'; icon.style.marginRight = '8px';
+        icon.style.display = 'inline-block'; icon.style.width = '28px'; icon.style.textAlign = 'center'; icon.style.fontSize = '1.05rem';
+        switch ((n.type || 'info')) {
+            case 'success': icon.textContent = '✅'; break;
+            case 'warn': icon.textContent = '⚠️'; break;
+            case 'critical': icon.textContent = '⛔'; break;
+            default: icon.textContent = 'ℹ️'; break;
+        }
+
+        const main = document.createElement('div'); main.style.display = 'inline-block'; main.style.verticalAlign = 'top'; main.style.maxWidth = '88%';
+        const title = document.createElement('div'); title.innerHTML = `<strong style="color:#e6f2ff">${n.title || 'Update'}</strong> <small style="color:#9fb7dd;margin-left:6px">${new Date(n.ts).toLocaleTimeString()}</small>`;
+        const body = document.createElement('div'); body.textContent = n.text || ''; body.style.color = '#cfe6ff'; body.style.fontSize = '0.9rem'; body.style.marginTop = '3px';
+
+        main.appendChild(title); main.appendChild(body);
+        li.appendChild(icon); li.appendChild(main);
+        ul.appendChild(li);
+    });
+}
+
+// Run a single task by ID (simulate time to complete)
+function runTask(id) {
+    const tasks = loadTasks();
+    const t = tasks.find(x=>x.id===id); if (!t || t.status !== 'pending') return;
+    t.status = 'in-progress'; saveTasks(tasks); renderTaskList();
+    pushNotification({ title: 'Task started', text: `Started task: ${t.title}`, type: 'info', source: 'task' });
+    // simulate duration
+    setTimeout(()=>{
+        t.status = 'done'; saveTasks(tasks); renderTaskList();
+        pushNotification({ title: 'Task completed', text: `Completed task: ${t.title}`, type: 'success', source: 'task' });
+        // update analytics/metrics when a task completes
+        try {
+            const s = getSimState(); if (s && s.analytics) { s.analytics.requestsHandled = (s.analytics.requestsHandled || 0) + 1; saveSimState(s); }
+        } catch (e) {}
+        // update live metrics immediately
+        updateLiveMetricsTick();
+    }, 3000 + Math.floor(Math.random()*3000));
+}
+
+// Auto-control runner: when enabled, pick next pending task every 4s
+let autoControlInterval = null;
+function startAutoControl() {
+    if (autoControlInterval) return;
+    autoControlInterval = setInterval(()=>{
+        const tasks = loadTasks(); const next = tasks.find(t=>t.status==='pending'); if (next) runTask(next.id);
+    }, 4000);
+}
+function stopAutoControl() { if (!autoControlInterval) return; clearInterval(autoControlInterval); autoControlInterval = null; }
+
+// Wire auto-control checkbox
+document.addEventListener('DOMContentLoaded', ()=>{
+    const acb = document.getElementById('auto-control-checkbox');
+    if (acb) {
+        // ensure tasks exist
+        loadTasks(); renderTaskList();
+        if (currentUser === 'traffic') renderNotifications();
+        acb.addEventListener('change', (e)=>{
+            if (e.target.checked) { startAutoControl(); showToast('Auto Control enabled','info'); }
+            else { stopAutoControl(); showToast('Auto Control disabled','info'); }
+        });
+    } else {
+        // still render lists if checkbox not present
+        // Only render lists if the current user is traffic (avoid showing on ambulance)
+        if (currentUser === 'traffic') { renderTaskList(); renderNotifications(); } else { renderTaskList(); }
+    }
+});
 
 function clearRoute() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -538,19 +736,140 @@ function renderSim(state) {
         simPolylines.push(poly);
     });
 
-    // Update notification area
-    const notifList = document.getElementById('notifications-list');
-    if (notifList) {
-        notifList.innerHTML = '';
-        const entries = [ `Simulation tick: ${new Date().toLocaleTimeString()}` ];
-        entries.slice(0,10).forEach(e => {
-            const li = document.createElement('li'); li.textContent = e; notifList.appendChild(li);
-        });
+    // Update notification area only for traffic user
+    if (currentUser === 'traffic') {
+        const notifList = document.getElementById('notifications-list');
+        if (notifList) {
+            notifList.innerHTML = '';
+            const entries = [ `Simulation tick: ${new Date().toLocaleTimeString()}` ];
+            entries.slice(0,10).forEach(e => {
+                const li = document.createElement('li'); li.textContent = e; notifList.appendChild(li);
+            });
+        }
     }
     // Update analytics
     const analytics = document.getElementById('analytics-summary');
     if (analytics) analytics.textContent = `Requests handled: ${state.analytics.requestsHandled} — Avg response: ${state.analytics.avgResponseTime || 0} min`;
+
+    // Update traffic-only live dashboard if visible
+    try { updateTrafficLiveDashboard(state); } catch (e) { /* ignore */ }
 }
+
+// Traffic Live Dashboard: create the DOM panel and updater for traffic users
+function setupTrafficLiveDashboard() {
+    // Only create once
+    if (document.getElementById('live-dashboard')) return;
+    const container = document.getElementById('traffic-left') || document.getElementById('traffic-screen') || document.body;
+    const panel = document.createElement('div'); panel.id = 'live-dashboard'; panel.className = 'white-card'; panel.style.marginTop = '12px'; panel.style.padding = '10px'; panel.style.background = 'linear-gradient(180deg, rgba(13,28,46,0.9), rgba(6,16,28,0.85))'; panel.style.color = '#e6eef8'; panel.style.border = '1px solid rgba(255,255,255,0.03)'; panel.innerHTML = `
+        <h3 style="margin:0 0 8px 0">Live Dashboard</h3>
+        <div id="live-requests" style="margin-bottom:8px">Requests: <em id="live-request-count">0</em></div>
+        <div id="live-ambulances" style="margin-bottom:8px">Ambulances: <div id="live-ambulance-list" style="margin-top:6px"></div></div>
+        <div id="live-ai" style="margin-top:6px">AI Insights: <div id="live-ai-list" style="margin-top:6px;color:#9fb7dd"></div></div>
+    `;
+    // insert near top of traffic screen if possible
+    if (container && container.firstChild) container.insertBefore(panel, container.firstChild);
+    else document.body.appendChild(panel);
+}
+
+function updateTrafficLiveDashboard(state) {
+    if (currentUser !== 'traffic') return;
+    const reqCountEl = document.getElementById('live-request-count');
+    const ambListEl = document.getElementById('live-ambulance-list');
+    const aiListEl = document.getElementById('live-ai-list');
+    if (!reqCountEl && !ambListEl && !aiListEl) return;
+
+    // Requests: check emergency request stored
+    try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        const count = saved && saved.status === 'pending' ? 1 : 0;
+        if (reqCountEl) reqCountEl.textContent = count;
+    } catch (e) { if (reqCountEl) reqCountEl.textContent = '0'; }
+
+    // Ambulances: show id, ETA, position
+    if (ambListEl && state && state.ambulances) {
+        ambListEl.innerHTML = '';
+        state.ambulances.forEach(a => {
+            const div = document.createElement('div'); div.style.padding = '6px 0'; div.style.borderBottom = '1px dashed rgba(255,255,255,0.03)';
+            const pos = interpolateRoute(a.route, a.idx);
+            div.innerHTML = `<strong>${a.id}</strong> — ETA: ${predictETA(a)} min<br/><small style="color:#9fb7dd">Lat: ${pos[0].toFixed(4)}, Lng: ${pos[1].toFixed(4)}</small>`;
+            ambListEl.appendChild(div);
+        });
+    }
+
+    // AI Insights: reuse aiSuggestion area if present, otherwise show simple list
+    if (aiListEl) {
+        aiListEl.innerHTML = '';
+        // Show a short summary: nearest intersection to first ambulance
+        try {
+            const s = state || getSimState();
+            if (s && s.ambulances && s.ambulances.length) {
+                const amb = s.ambulances[0]; const pos = interpolateRoute(amb.route, amb.idx);
+                const list = loadIntersections();
+                const near = list.map(i=>({ id:i.id, d: Math.hypot(i.lat-pos[0], i.lng-pos[1]) })).sort((a,b)=>a.d-b.d)[0];
+                if (near) {
+                    const p = document.createElement('div'); p.textContent = `Nearest intersection: ${near.id} — ${ (near.d*111000).toFixed(0) } m`; aiListEl.appendChild(p);
+                }
+                const load = document.createElement('div'); load.textContent = `Traffic density (sim): ${ (s.trafficDensity && s.trafficDensity.length) || 0 }`; load.style.color = '#9fb7dd'; aiListEl.appendChild(load);
+            }
+        } catch (e) { aiListEl.textContent = 'No AI data'; }
+    }
+}
+
+// --- Live metrics (demo KPI cards) ---
+const METRICS_KEY = 'demo_live_metrics';
+
+function seedMetrics() {
+    // initial demo values (match user's requested starting numbers)
+    const m = {
+        emergencies: 99,
+        co2: 535, // kg
+        trees: 27,
+        lives: 13
+    };
+    localStorage.setItem(METRICS_KEY, JSON.stringify(m));
+    return m;
+}
+
+function loadMetrics() { try { return JSON.parse(localStorage.getItem(METRICS_KEY)) || seedMetrics(); } catch (e) { return seedMetrics(); } }
+
+function saveMetrics(m) { try { localStorage.setItem(METRICS_KEY, JSON.stringify(m)); } catch(e){} }
+
+function updateLiveMetricsTick() {
+    const elE = document.getElementById('metric-emergencies');
+    const elCO2 = document.getElementById('metric-co2');
+    const elTrees = document.getElementById('metric-trees');
+    const elLives = document.getElementById('metric-lives');
+
+    let m = loadMetrics();
+
+    // Prefer to use simulation analytics for emergencies handled if available
+    try {
+        const s = getSimState();
+        if (s && s.analytics && typeof s.analytics.requestsHandled === 'number') {
+            m.emergencies = Math.max(m.emergencies, s.analytics.requestsHandled);
+        }
+    } catch (e) { /* ignore */ }
+
+    // Simulate small increments: emergencies increase sometimes, co2/lives/trees scale with emergencies
+    m.emergencies += Math.random() < 0.25 ? 1 : 0; // occasionally increment
+    m.co2 = Math.round((m.co2 + Math.random() * 2) * 10) / 10; // small fractional growth
+    // trees scaled roughly per 20 CO2 kg saved -> 1 tree
+    m.trees = Math.max(0, Math.round(m.co2 / 20));
+    // lives scale slowly with emergencies (approx 1 life per ~8 emergencies)
+    m.lives = Math.max(1, Math.round(m.emergencies / 8));
+
+    saveMetrics(m);
+
+    if (elE) elE.textContent = m.emergencies;
+    if (elCO2) elCO2.textContent = `${m.co2} kg`;
+    if (elTrees) elTrees.textContent = m.trees;
+    if (elLives) elLives.textContent = m.lives;
+}
+
+// Start live metrics ticking every 1 second
+setInterval(updateLiveMetricsTick, 1000);
+// Run once at load
+document.addEventListener('DOMContentLoaded', () => { updateLiveMetricsTick(); });
 
 function interpolateRoute(route, idx) {
     // idx is float index between points. If idx=0 -> route[0]. If idx=1.5 -> halfway between route[1] and route[2]
@@ -587,11 +906,31 @@ function activateGreenCorridor() {
 
 // Wire dashboard controls
 document.addEventListener('DOMContentLoaded', () => {
-    const actBtn = document.getElementById('activate-green-corridor');
-    if (actBtn) actBtn.addEventListener('click', activateGreenCorridor);
+    // Ambulance 'activate-green-corridor' button removed; traffic button is wired elsewhere
     // Start sim automatically
     try { startSimulation(); } catch (e) { console.warn(e); }
     renderSim(getSimState());
+    
+    // Wire auto-approve checkbox for Traffic Console
+    try {
+        const autoCb = document.getElementById('auto-approve-checkbox');
+        if (autoCb) {
+            autoCb.checked = loadTrafficAutoApprove();
+            autoCb.addEventListener('change', (e) => { saveTrafficAutoApprove(!!e.target.checked); showToast(`Auto-approve ${e.target.checked ? 'enabled' : 'disabled'}`, 'info'); });
+        }
+    } catch (e) { console.warn('auto-approve wiring failed', e); }
+
+    // Periodic watcher for auto-approve: check every 2s
+    setInterval(() => {
+        try {
+            if (!loadTrafficAutoApprove()) return;
+            // If there is a pending request, auto-clear it
+            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+            if (saved && saved.status === 'pending') {
+                autoClearPendingRequest('auto-approve cron');
+            }
+        } catch (e) { /* ignore */ }
+    }, 2000);
 });
 
 // Additional Traffic Control UI wiring
@@ -651,7 +990,13 @@ document.addEventListener('DOMContentLoaded', ()=>{
         if (aiSuggestion) {
             const s = getSimState(); if (s && s.ambulances && s.ambulances.length){
                 const amb = s.ambulances[0]; const pos = interpolateRoute(amb.route, amb.idx); const list = loadIntersections(); const near = list.find(i=> Math.hypot(i.lat-pos[0], i.lng-pos[1]) < 0.006);
-                if (near) aiSuggestion.textContent = `AI recommends: Set ${near.id} GREEN — ambulance nearby`;
+                if (near) {
+                    aiSuggestion.textContent = `AI recommends: Set ${near.id} GREEN — ambulance nearby`;
+                    // Notify traffic operators (rate-limited per intersection)
+                    if (_shouldNotify(`proximity_${near.id}`, 20000)) {
+                        pushNotification({ title: 'Ambulance nearby', text: `Ambulance approaching ${near.id}. Recommend setting GREEN.`, type: 'warn', source: 'ai' });
+                    }
+                }
                 else aiSuggestion.textContent = 'AI: No suggestions';
             }
         }
@@ -762,5 +1107,46 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const aiEl = document.getElementById('ai-indicator');
     if (!aiEl) return;
     aiEl.style.cursor = 'pointer';
-    aiEl.addEventListener('click', ()=>{ setAIAssist(!AI_ASSIST); aiEl.textContent = AI_ASSIST ? '🟢 Active' : '🔴 Manual'; });
+    // Make accessible: keyboard focusable and announceable as a button
+    aiEl.setAttribute('tabindex', '0');
+    aiEl.setAttribute('role', 'button');
+    aiEl.setAttribute('aria-controls', 'ai-panel');
+    aiEl.setAttribute('aria-expanded', AI_ASSIST ? 'true' : 'false');
+
+    function openAIPanel() {
+        const panel = document.getElementById('ai-panel');
+        if (!panel) return;
+        // Ensure panel is visible
+        panel.classList.remove('hidden');
+        // Focus first focusable element inside panel, or the panel itself
+        const focusable = panel.querySelector('button, [tabindex]:not([tabindex="-1"]), a, input, select, textarea');
+        if (focusable) focusable.focus();
+        else {
+            panel.setAttribute('tabindex', '-1');
+            panel.focus();
+        }
+        // brief visual highlight to draw attention
+        const prev = panel.style.boxShadow;
+        panel.style.transition = 'box-shadow 0.25s';
+        panel.style.boxShadow = '0 0 0 4px rgba(30,150,255,0.12)';
+        setTimeout(() => { panel.style.boxShadow = prev || ''; }, 700);
+    }
+
+    function toggleAIAssistAndOpenPanel() {
+        // toggle AI assist state
+        setAIAssist(!AI_ASSIST);
+        // update label
+        aiEl.textContent = AI_ASSIST ? '🟢 Active' : '🔴 Manual';
+        aiEl.setAttribute('aria-expanded', AI_ASSIST ? 'true' : 'false');
+        // Open/bring-into-view the AI panel for operators
+        openAIPanel();
+    }
+
+    aiEl.addEventListener('click', toggleAIAssistAndOpenPanel);
+    aiEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            toggleAIAssistAndOpenPanel();
+        }
+    });
 });
